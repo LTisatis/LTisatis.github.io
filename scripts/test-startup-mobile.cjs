@@ -99,6 +99,15 @@ const check = name => { report.checks.push(name); console.log('PASS',name); };
   await p.locator('#motion-toggle').click();
   await p.screenshot({path:`${out}/desktop-1280.png`});
   check('slow loading allows early welcome skip, gates videos and preserves pause/resume');
+
+  await p.locator('.post-card-title').first().click();
+  await p.waitForURL('**/posts/**');
+  await layout(p);
+  const post=p.locator('#post-container');
+  await post.locator('h1').hover({position:{x:12,y:12}});
+  assert.ok(await post.evaluate(el=>el.hasAttribute('data-panel-hover')));
+  assert.equal(await post.evaluate(el=>el.hasAttribute('data-panel-tilting')),false);
+  check('desktop article retains its hover highlight without tilting after navigation');
   await p.context().close();
 
   for(const scenario of ['reduced','paused','manifest-failure','texture-failure','webgl-failure']) {

@@ -35,6 +35,8 @@ function attachPanel(host: HTMLElement) {
     host.style.setProperty("--feature-x", `${x * 100}%`);
     host.style.setProperty("--feature-y", `${y * 100}%`);
     host.setAttribute("data-panel-hover", "");
+    // Perspective magnifies even a small tilt at the ends of a long article.
+    if (host.id === "post-container") return;
     // A reader typing or adjusting a slider needs a stationary control.
     const editing = (event.target instanceof Element && event.target.closest(inputSelector)) || (host.contains(document.activeElement) && document.activeElement?.matches(inputSelector));
     const entering = host.getAnimations().some(animation => animation instanceof CSSAnimation && animation.playState === "running");
