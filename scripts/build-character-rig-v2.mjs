@@ -148,6 +148,32 @@ async function matchExteriorSkin(pixels, surface, width, height) {
 	return pixels;
 }
 
+// The two steep edges face bare skin. Average along the ink in premultiplied
+// colour so alternating light/dark pixels do not flicker as the lock moves.
+// Work only within two source pixels of the edge, clear of the pointed ends.
+function smoothSteepEdge(pixels, width, first, end, scale) {
+	const source=Buffer.from(pixels), radius=2*scale;
+	const height=pixels.length/(width*4);
+	for(let y=Math.max(radius,first);y<Math.min(end,height-radius);y++){
+		let edge=width-1;
+		while(edge>=0&&source[(y*width+edge)*4+3]<128)edge--;
+		if(edge<radius)continue;
+		for(let x=edge-radius;x<=Math.min(width-1,edge+radius);x++){
+			const i=(y*width+x)*4;
+			let weight=0,alpha=0,r=0,g=0,b=0;
+			for(let k=-radius;k<=radius;k++){
+				const j=i+k*width*4,w=radius+1-Math.abs(k),a=w*source[j+3];
+				weight+=w;alpha+=a;
+				r+=a*source[j];g+=a*source[j+1];b+=a*source[j+2];
+			}
+			if(alpha){
+				pixels[i]=Math.round(r/alpha);pixels[i+1]=Math.round(g/alpha);pixels[i+2]=Math.round(b/alpha);
+			}
+			pixels[i+3]=Math.round(alpha/weight);
+		}
+	}
+}
+
 const manifest = {
 	version: 2,
 	width: W,
@@ -165,6 +191,10 @@ const manifest = {
 	characters: {},
 };
 for (const name of ["sonya", "yasuna"]) {
+	// Yasuna's right lock separates from the fixed temple hair at this row.
+	// Stop the scan inside the skin gap to avoid picking up the second lock.
+	const rightLock = { id:'bang-right', traceStart:237, traceRight:916, fadeRows:5 };
+	const isRightLock = id => name==='yasuna' && id===rightLock.id;
 	const cfg = settings[name],
 		old = legacy[name],
 		parts = [];
@@ -222,6 +252,23 @@ for (const name of ["sonya", "yasuna"]) {
 				}
 				if(nearest>=0)for(let c=0;c<3;c++)sampled[i*4+c]=before[nearest*4+c];
 			}
+			const steepEdge=id==='bang-center'?[200,296]:id==='temple-left'?[338,429]:null;
+			if(steepEdge){
+				const [first,end]=steepEdge.map(y=>(y-t)*textureResolution);
+				smoothSteepEdge(sampled,tw,first,end,textureResolution);
+			}
+		}
+		if(isRightLock(id)){
+			// Fade the pinned root only after colour padding. Otherwise the
+			// translucent interior can pick up dark ink from the rows below.
+			for(let y=0;y<th;y++){
+				const u=Math.max(0,(t+(y+.5)/textureResolution-rightLock.traceStart)/rightLock.fadeRows);
+				if(u>=1)break;
+				for(let x=0;x<tw;x++){
+					const alpha=(y*tw+x)*4+3;
+					sampled[alpha]=Math.round(sampled[alpha]*u*u*(3-2*u));
+				}
+			}
 		}
 		const bytes = await sharp(sampled,{raw:{width:tw,height:th,channels:4}})
 			.webp({ lossless: true, effort: 6 })
@@ -266,15 +313,20 @@ for (const name of ["sonya", "yasuna"]) {
 	let brows;
 	if(name==='yasuna'){
 		const clean=await sharp('assets/character-motion-v2/yasuna-no-brows-v5.png').ensureAlpha().raw().toBuffer();
-		const area=await sharp(svg(W,H,'<rect x="687" y="195" width="106" height="37" rx="7" fill="white"/><rect x="879" y="238" width="68" height="48" rx="7" fill="white"/>')).blur(2).ensureAlpha().raw().toBuffer();
+		const rightBrow='M 887 250 Q 916 251 936 277';
+		// Limit the repair to the brow itself. A rectangular patch across the
+		// temple joined two slightly offset hairlines and left a visible step.
+		const area=await sharp(svg(W,H,`<rect x="687" y="195" width="106" height="37" rx="7" fill="white"/><path d="${rightBrow}" fill="none" stroke="white" stroke-width="9" stroke-linecap="round"/>`)).blur(2).ensureAlpha().raw().toBuffer();
 		for(let i=0;i<W*H;i++)if(area[i*4+3]){
 			const m=area[i*4+3]/255;
-			for(let c=0;c<3;c++)rgba[i*4+c]=Math.round(rgba[i*4+c]*(1-m)+clean[i*4+c]*m);
+			// The brow-free source is one pixel right at the lock and two at the temple.
+			const x=i%W, sample=i+(x>=920?2:x>=880?1:0);
+			for(let c=0;c<3;c++)rgba[i*4+c]=Math.round(rgba[i*4+c]*(1-m)+clean[sample*4+c]*m);
 		}
 		// The original line crosses two dark hair contours. A difference matte
 		// also captures those crossings; trace the continuous original curve so
 		// no short piece of hair contour becomes part of the stationary eyebrow.
-		brows=await sharp(svg(W,H,'<path d="M 693 221 C 720 202 754 198 783 214 M 887 250 Q 916 251 936 277" fill="none" stroke="#3f2216" stroke-width="1.55" stroke-linecap="round"/>')).png().toBuffer();
+		brows=await sharp(svg(W,H,`<path d="M 693 221 C 720 202 754 198 783 214 ${rightBrow}" fill="none" stroke="#3f2216" stroke-width="1.55" stroke-linecap="round"/>`)).png().toBuffer();
 	}
 	if(name==='sonya'){
 		const matte=svg(W,H,'<path d="M 492 303 Q 522 300 557 319 Q 532 320 507 308 Z M 627 291 Q 646 256 687 234 Q 655 268 627 291 Z" fill="white" stroke="white" stroke-width="3" stroke-linejoin="round"/>');
@@ -310,7 +362,7 @@ for (const name of ["sonya", "yasuna"]) {
 	// all the way to its painted black tip, independently of every eye state.
 	const narrowTip = name==='sonya'
 		? { id:'bang-left',left:480,right:535,start:314,end:326,bottom:405 }
-		: { id:'bang-right',left:850,right:928,start:270,end:284,bottom:340 };
+		: { id:rightLock.id,left:850,right:928,start:270,end:284,bottom:340 };
 	for(let y=narrowTip.start;y<narrowTip.bottom;y++)for(let x=narrowTip.left;x<narrowTip.right;x++){
 		const i=y*W+x,t=Math.max(0,Math.min(1,(y-narrowTip.start)/(narrowTip.end-narrowTip.start))),m=t*t*(3-2*t);
 		for(let c=0;c<4;c++)strandRGBA[i*4+c]=Math.round(rgba[i*4+c]*(1-m)+cleanRGBA[i*4+c]*m);
@@ -320,22 +372,7 @@ for (const name of ["sonya", "yasuna"]) {
 		const r=strandRGBA[i*4],g=strandRGBA[i*4+1],b=strandRGBA[i*4+2];
 		return name==='sonya' ? r>150&&g>100&&b<g*.65 : r>55&&r<145&&g<95&&b<80&&r>g*1.1;
 	};
-	const frontMasks=new Map(),removalMasks=new Map(),combined=Buffer.alloc(W*H*4);
-	for(const tip of front){
-		const mask=await sharp(svg(W,H,shape(tip))).ensureAlpha().raw().toBuffer();
-		// Removal must cover the whole source silhouette, including black tip
-		// pixels hidden by an eyelash. Its footprint is deliberately independent
-		// of the cleaned foreground's colour/connected-component selection.
-		// Yasuna's source lash crosses the bang silhouette. Include its antialiased
-		// overlap in the underpaint/eye reveal, without widening the moving hair.
-		const removal=name==='yasuna'
-			? await sharp(svg(W,H,shape(tip,16))).ensureAlpha().raw().toBuffer()
-			: Buffer.from(mask);
-		removalMasks.set(tip.id,removal);
-		for(let i=0;i<W*H;i++){
-			combined[i*4]=combined[i*4+1]=combined[i*4+2]=255;
-			combined[i*4+3]=Math.max(combined[i*4+3],removal[i*4+3]);
-		}
+	function trimToHair(mask,tip){
 		for(let y=0;y<H;y++)for(let x=0;x<W;x++){
 			const i=y*W+x;if(!mask[i*4+3])continue;
 			// The path selects a lock, not a rectangle of face artwork. Trim skin,
@@ -374,16 +411,41 @@ for (const name of ["sonya", "yasuna"]) {
 		}
 		const connected=new Uint8Array(W*H);for(const p of largest)connected[p]=1;
 		for(let i=0;i<W*H;i++)if(!connected[i])mask[i*4+3]=0;
+	}
+	const frontMasks=new Map(),removalMasks=new Map(),combined=Buffer.alloc(W*H*4);
+	for(const tip of front){
+		const traceFullLock=isRightLock(tip.id);
+		const mask=traceFullLock?null:await sharp(svg(W,H,shape(tip))).ensureAlpha().raw().toBuffer();
+		// Removal must cover the whole source silhouette, including black tip
+		// pixels hidden by an eyelash. Its footprint is deliberately independent
+		// of the cleaned foreground's colour/connected-component selection.
+		// Yasuna's source lash crosses the bang silhouette. Include its antialiased
+		// overlap in the underpaint/eye reveal, without widening the moving hair.
+		const removal=name==='yasuna'
+			? await sharp(svg(W,H,shape(tip,16))).ensureAlpha().raw().toBuffer()
+			: Buffer.from(mask);
+		removalMasks.set(tip.id,removal);
+		for(let i=0;i<W*H;i++){
+			combined[i*4]=combined[i*4+1]=combined[i*4+2]=255;
+			combined[i*4+3]=Math.max(combined[i*4+3],removal[i*4+3]);
+		}
+		if(mask)trimToHair(mask,tip);
 		let smoothTipStart=Infinity;
 		if(tip.id===narrowTip.id){
 			// Recover subpixel crossings from the continuous painted outline,
 			// rather than colour-keying partially covered skin/ink into stair steps.
-			const rows=[];smoothTipStart=name==='sonya'?326:270;
+			const rows=[],pixels=traceFullLock?strandRGBA:cleanRGBA;
+			smoothTipStart=traceFullLock?rightLock.traceStart:narrowTip.end;
 			for(let y=smoothTipStart;y<narrowTip.bottom;y++){
 				let left=-1,right=-1;
-				for(let x=narrowTip.left;x<narrowTip.right;x++)if(mask[(y*W+x)*4+3]){if(left<0)left=x;right=x;}
+				if(traceFullLock){
+					left=narrowTip.left;
+					right=rightLock.traceRight;
+				}else{
+					for(let x=narrowTip.left;x<narrowTip.right;x++)if(mask[(y*W+x)*4+3]){if(left<0)left=x;right=x;}
+				}
 				if(left<0){if(rows.length)break;continue;}
-				const value=x=>cleanRGBA[(y*W+x)*4+1],threshold=120;
+				const value=x=>pixels[(y*W+x)*4+1],threshold=120;
 				while(left<=right&&value(left)>threshold)left++;
 				while(right>=left&&value(right)>threshold)right--;
 				if(right<left)break;
@@ -401,7 +463,12 @@ for (const name of ["sonya", "yasuna"]) {
 				return {...row,l:l/total,r:r/total};
 			});
 			const end=filtered.at(-1),points=[...filtered.map(row=>[row.l,row.y]),[(end.l+end.r)/2,end.y+1],...filtered.toReversed().map(row=>[row.r,row.y])];
-			const outline=await sharp(svg(W,H,`<polygon points="${points.map(p=>p.join(',')).join(' ')}" fill="white"/>`)).ensureAlpha().raw().toBuffer();
+			const contour=sharp(svg(W,H,`<polygon points="${points.map(p=>p.join(',')).join(' ')}" fill="white"/>`));
+			if(traceFullLock){
+				frontMasks.set(tip.id,await contour.png().toBuffer());
+				continue;
+			}
+			const outline=await contour.ensureAlpha().raw().toBuffer();
 			for(let y=smoothTipStart;y<narrowTip.bottom;y++)for(let x=narrowTip.left;x<narrowTip.right;x++){
 				const i=y*W+x,t=Math.max(0,Math.min(1,(y-smoothTipStart)/5)),m=t*t*(3-2*t);
 				mask[i*4+3]=Math.round(mask[i*4+3]*(1-m)+outline[i*4+3]*m);
@@ -410,12 +477,23 @@ for (const name of ["sonya", "yasuna"]) {
 		if(name==='yasuna'&&tip.id==='bang-center'){
 			// Remove tiny lash/colour-key nicks from this sloping silhouette. Trace
 			// fractional coverage first, then filter the contour, not the brown ink.
-			const rows=[];smoothTipStart=232;
-			for(let y=232;y<325;y++){
+			// Begin above the first visible staircase. From here to the eye
+			// there is a clean skin gap on the right, even near the root.
+			const rows=[];smoothTipStart=200;
+			for(let y=smoothTipStart;y<325;y++){
 				let l=-1,r=-1;for(let x=720;x<850;x++)if(mask[(y*W+x)*4+3]>=128){if(l<0)l=x;r=x;}
 				if(l<0){if(rows.length)break;continue;}
 				const a=x=>mask[(y*W+x)*4+3];
-				rows.push({y:y+.5,l:l-.5+(128-a(l-1))/Math.max(1,a(l)-a(l-1)),r:r+.5+(a(r)-128)/Math.max(1,a(r)-a(r+1))});
+				let right=r+.5+(a(r)-128)/Math.max(1,a(r)-a(r+1));
+				if(y<285){
+					// Use the fractional ink/skin crossing from the source. The
+					// colour-keyed mask has already rounded it to a whole pixel.
+					const green=x=>rgba[(y*W+x)*4+1];
+					let x=796;
+					while(x<835&&green(x)<120)x++;
+					if(x>796&&x<835)right=x-.5+(120-green(x-1))/(green(x)-green(x-1));
+				}
+				rows.push({y:y+.5,l:l-.5+(128-a(l-1))/Math.max(1,a(l)-a(l-1)),r:right});
 			}
 			const filtered=rows.map((row,i)=>{
 				let l=0,r=0,n=0;for(let k=-6;k<=6;k++){const j=Math.max(0,Math.min(rows.length-1,i+k)),w=Math.exp(-k*k/10);l+=rows[j].l*w;r+=rows[j].r*w;n+=w;}
@@ -423,12 +501,13 @@ for (const name of ["sonya", "yasuna"]) {
 			});
 			// The source has a short stray lash at this edge. Bridge only that
 			// interval with the neighbouring tangents, keeping the rest of the lock.
-			const a=filtered[252-232],b=filtered[283-232],span=b.y-a.y;
-			const da=(a.l-filtered[248-232].l)/4,db=(filtered[287-232].l-b.l)/4;
+			const at=y=>filtered[y-smoothTipStart];
+			const a=at(252),b=at(283),span=b.y-a.y;
+			const da=(a.l-at(248).l)/4,db=(at(287).l-b.l)/4;
 			for(const row of filtered)if(row.y>a.y&&row.y<b.y){const t=(row.y-a.y)/span;row.l=(2*t*t*t-3*t*t+1)*a.l+(t*t*t-2*t*t+t)*span*da+(-2*t*t*t+3*t*t)*b.l+(t*t*t-t*t)*span*db;}
 			const end=filtered.at(-1),points=[...filtered.map(row=>[row.l,row.y]),[(end.l+end.r)/2,end.y+1],...filtered.toReversed().map(row=>[row.r,row.y])];
 			const contour=await sharp(svg(W,H,`<polygon points="${points.map(p=>p.join(',')).join(' ')}" fill="white"/>`)).ensureAlpha().raw().toBuffer();
-			for(let y=232;y<325;y++)for(let x=720;x<850;x++){const i=y*W+x,t=Math.max(0,Math.min(1,(y-232)/8)),m=t*t*(3-2*t);mask[i*4+3]=Math.round(mask[i*4+3]*(1-m)+contour[i*4+3]*m);}
+			for(let y=smoothTipStart;y<325;y++)for(let x=720;x<850;x++){const i=y*W+x,t=Math.max(0,Math.min(1,(y-smoothTipStart)/8)),m=t*t*(3-2*t);mask[i*4+3]=Math.round(mask[i*4+3]*(1-m)+contour[i*4+3]*m);}
 		}
 		// Anti-alias the extracted silhouette instead of binary colour-cut stairs.
 		// Slightly contract first so filtered edge coverage never includes a skin rim.
@@ -446,7 +525,11 @@ for (const name of ["sonya", "yasuna"]) {
 		for(let y=0;y<H;y++)for(let x=0;x<W;x++){
 			const i=y*W+x;if(!mask[i*4+3])continue;
 			const u=((x-tip.root[0])*dx+(y-tip.root[1])*dy)/ll;
-			const t=Math.max(0,Math.min(1,tip.id==='bang-left'?(u-.55)/.09:(u-.05)/.23));
+			// Keep the right root intact until the new contour has faded in.
+			// Finish the transition before bendLock starts moving it at u=.32.
+			const fade=tip.id==='bang-left'?(u-.55)/.09:
+				isRightLock(tip.id)?(u-.24)/.07:(u-.05)/.23;
+			const t=Math.max(0,Math.min(1,fade));
 			repairAlpha[i]=Math.max(repairAlpha[i],Math.round(mask[i*4+3]*t*t*(3-2*t)));
 		}
 	}
@@ -467,6 +550,19 @@ for (const name of ["sonya", "yasuna"]) {
 	const browErase=await sharp(svg(W,H,browArea)).blur(3).ensureAlpha().raw().toBuffer();
 	const plateRGBA=Buffer.from(oldPlate);
 	for(let i=0;i<W*H;i++){const m=browErase[i*4+3]/255;for(let c=0;c<3;c++)plateRGBA[i*4+c]=Math.round(oldPlate[i*4+c]*(1-m)+blankPlate[i*4+c]*m);}
+	if(name==='yasuna'){
+		// The underpainting still contains a second, shorter temple lock.
+		// Bridge the bare cheek on either side, below the attachment and
+		// before the two cheek marks. The moving strand keeps its own ink.
+		const left=612,right=659;
+		for(let y=388;y<=422;y++){
+			const a=(y*W+left)*4,b=(y*W+right)*4;
+			for(let i=a+4;i<b;i+=4){
+				const u=(i-a)/(b-a);
+				for(let c=0;c<3;c++)plateRGBA[i+c]=Math.round(plateRGBA[a+c]*(1-u)+plateRGBA[b+c]*u);
+			}
+		}
+	}
 	const plateSource=await sharp(plateRGBA,{raw:{width:W,height:H,channels:4}}).png().toBuffer();
 	const bodyRGBA = Buffer.from(rgba);
 	// Complementary premultiplied mixing. Erase-then-over leaves only 75% alpha
@@ -494,7 +590,10 @@ for (const name of ["sonya", "yasuna"]) {
 		// Preserve the complete temple/curl junction, not a binary gold-only
 		// selection whose clipped antialiasing left teeth along the diagonal.
 		const templeJoin=await sharp(svg(W,H,'<path d="M 795 319 L 810 339 Q 798 354 795 370" fill="none" stroke="white" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>')).blur(2).ensureAlpha().raw().toBuffer();
-		for(let i=0;i<W*H;i++)fixedFeatures[i*4+3]=Math.max(fixedFeatures[i*4+3],templeJoin[i*4+3]);
+		// Keep both antialiased sides of the diagonal on the fixed face. The
+		// inner edge narrows at the lash crossing so the lid can still close.
+		const templeEdge=await sharp(svg(W,H,'<path d="M 717 240 Q 742 261 762 285 L 768.5 289 L 775.5 297 L 778 305 L 792 324 L 801 318 Q 768 274 723 234 Z" fill="white"/>')).blur(.8).ensureAlpha().raw().toBuffer();
+		for(let i=0;i<W*H;i++)fixedFeatures[i*4+3]=Math.max(fixedFeatures[i*4+3],templeJoin[i*4+3],templeEdge[i*4+3]);
 		for(let i=0;i<W*H;i++)if(fixedFeatures[i*4+3]){
 			const m=fixedFeatures[i*4+3]/255;
 			earMask[i*4+3]=Math.max(earMask[i*4+3],fixedFeatures[i*4+3]);
@@ -581,6 +680,16 @@ for (const name of ["sonya", "yasuna"]) {
 				const pixels=await sharp(patch).raw().toBuffer();
 				const revealed=await sharp(state==='open'?`assets/character-motion-v2/${name}-forehead-plate.png`:plateSource).extract(rect).ensureAlpha().raw().toBuffer();
 				const coverage=await sharp(hairAtEye).blur(.6).ensureAlpha().raw().toBuffer();
+				if(i===0&&(state==='half'||state==='closed')){
+					// Both lowered lids clear this attached tip. Share the clean
+					// silhouette with the base so a blink cannot split the lock.
+					// The open state retains its original eyelash crossing.
+					const left=669,right=698;
+					for(let y=e.y;y<303;y++){
+						const start=(y*W+left)*4;
+						cleanRGBA.copy(pixels,((y-e.y)*e.width+left-e.x)*4,start,start+(right-left)*4);
+					}
+				}
 				if(state==='open'&&i===1)for(let p=0;p<e.width*e.height;p++)coverage[p*4+3]=255;
 				for(let p=0;p<e.width*e.height;p++){
 					const m=coverage[p*4+3]/255,a=pixels[p*4+3]*(1-m),b=revealed[p*4+3]*m,total=a+b;
@@ -598,12 +707,18 @@ for (const name of ["sonya", "yasuna"]) {
 			// disk. Key only exterior skin; the enclosing ink protects brown irises.
 			const eyePixels=await matchExteriorSkin(await sharp(patch).ensureAlpha().raw().toBuffer(),skinSurface,e.width,e.height);
 			patch=await sharp(eyePixels,{raw:{width:e.width,height:e.height,channels:4}}).png().toBuffer();
-			// Closed/half artwork has a painted eyebrow above the lid. Keep that
-			// ink and the adjacent temple out of the animated eye patch; brows are
-			// now an independent, continuously visible layer in original position.
-			const stateMask=name==='sonya'&&i===1&&(state==='half'||state==='closed')
-				? await sharp(svg(e.width,e.height,'<path d="M 16 50 Q 40 28 62 28 L 134 32 Q 150 37 158 50 L 156 98 Q 125 141 75 138 Q 21 138 12 80 Z" fill="white"/>')).blur(1.2).png().toBuffer()
-				: mask;
+			let stateMask=mask;
+			if(name==='sonya'){
+				let shape;
+				// The open-eye crease reaches the top of the crop. In the closed
+				// painting a duplicate eyebrow occupies that same strip.
+				if(i===0&&state==='open')shape=`<path d="${e.path}" fill="white"/><rect x="59" width="34" height="20" fill="white"/>`;
+				if(i===0&&state==='closed')shape='<path d="M 7 57 Q 28 18 69 18 Q 110 18 127 31 L 132 78 Q 116 121 61 121 Q 10 120 7 57 Z" fill="white"/>';
+				// Follow the lower lid above the cheek marks. Both marks already
+				// live on the face and must stay still when the eyes blink.
+				if(i===1&&(state==='half'||state==='closed'))shape='<path d="M 16 50 Q 40 28 62 28 L 134 32 Q 150 37 158 50 L 156 98 Q 137 118 121 121 Q 96 135 75 138 Q 21 138 12 80 Z" fill="white"/>';
+				if(shape)stateMask=await sharp(svg(e.width,e.height,shape)).blur(1.2).png().toBuffer();
+			}
 			patch=await sharp(patch).composite([{input:stateMask,blend:'dest-in'}]).png().toBuffer();
 			const bytes = await sharp(patch)
 				.webp({ lossless: true, effort: 6 })

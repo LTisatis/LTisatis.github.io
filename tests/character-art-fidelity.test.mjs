@@ -43,6 +43,58 @@ test('Sonya original upper-eye crease and lash corner remain fully visible',asyn
  }
  assert.ok(samples>60);
 });
+test('Sonya left eye shows its original crease when open',async()=>{
+ const eye=JSON.parse(fs.readFileSync('public/media/characters-v2/rigs.json')).characters.sonya.eyes[0];
+ const original=await sharp('public/media/sonya-hands.png').ensureAlpha().raw().toBuffer();
+ const open=await sharp('public'+eye.states.open.src).ensureAlpha().raw().toBuffer();
+ let ink=0;
+ for(let y=338;y<=342;y++)for(let x=525;x<=550;x++){
+  const i=(y*1407+x)*4,j=((y-eye.y)*eye.width+x-eye.x)*4;
+  if(original[i]>=100)continue;
+  ink++;
+  assert.ok(open[j+3]>=245 && Math.abs(open[j]-original[i])<=2,`missing crease at ${x},${y}`);
+ }
+ assert.ok(ink>=20);
+});
+test('Sonya closed left eye excludes the painted eyebrow above the lid',async()=>{
+ const eye=JSON.parse(fs.readFileSync('public/media/characters-v2/rigs.json')).characters.sonya.eyes[0];
+ const closed=await sharp('public'+eye.states.closed.src).ensureAlpha().raw().toBuffer();
+ for(let y=337;y<350;y++)for(let x=520;x<=555;x++){
+  const i=((y-eye.y)*eye.width+x-eye.x)*4;
+  assert.ok(closed[i+3]<8,`extra eyebrow at ${x},${y}`);
+ }
+});
+test('Sonya blinking leaves both right cheek marks on the fixed face',async()=>{
+ const eye=JSON.parse(fs.readFileSync('public/media/characters-v2/rigs.json')).characters.sonya.eyes[1];
+ for(const state of ['half','closed']){
+  const patch=await sharp('public'+eye.states[state].src).ensureAlpha().raw().toBuffer();
+  for(let y=398;y<=406;y++)for(let x=745;x<=760;x++){
+   if(y<402&&x<754)continue;
+   const i=((y-eye.y)*eye.width+x-eye.x)*4;
+   assert.ok(patch[i+3]<8,`${state} covers cheek at ${x},${y}`);
+  }
+ }
+});
+test('Sonya fixed hairline keeps the full stroke above and beside the right eye',async()=>{
+ const rig=JSON.parse(fs.readFileSync('public/media/characters-v2/rigs.json')).characters.sonya;
+ const p=rig.parts.find(p=>p.kind==='body');
+ const source=await sharp('public/media/sonya-hands.png').ensureAlpha().raw().toBuffer();
+ const body=await sharp('public'+p.src).ensureAlpha().raw().toBuffer();
+ // Skip the lash intersection. The original lash belongs on the open eye only.
+ for(const [first,last] of [[244,284],[300,317]]){
+  let samples=0;
+  for(let y=first;y<=last;y++){
+   const center=Math.round(y<285?727+(y-244)*.96:780+(y-300)*.8);
+   for(let x=center-3;x<=center+3;x++){
+    const i=(y*1407+x)*4,j=((y-p.y)*p.width+x-p.x)*4;
+    if(source[i]>=125)continue;
+    samples++;
+    assert.ok(Math.abs(body[j]-source[i])<=5,`thinned temple outline at ${x},${y}`);
+   }
+  }
+  assert.ok(samples>=2*(last-first+1));
+ }
+});
 test('transparent paint RGB cannot leak red speckles into Sonya hair gap',async()=>{
  const p=JSON.parse(fs.readFileSync('public/media/characters-v2/rigs.json')).characters.sonya.parts.find(p=>p.kind==='body');
  const data=await sharp('public'+p.src).ensureAlpha().raw().toBuffer();let red=0;
@@ -115,6 +167,48 @@ test('Yasuna central fringe has a steadily sloping edge without the old lash spu
  }
 });
 
+test('Yasuna right fringe keeps the diagonal ink across the body-to-lock seam',async()=>{
+ const {parts}=JSON.parse(fs.readFileSync('public/media/characters-v2/rigs.json')).characters.yasuna;
+ const body=parts.find(p=>p.id==='body'),lock=parts.find(p=>p.id==='bang-right');
+ const pixels=file=>sharp(file).ensureAlpha().raw().toBuffer();
+ const [original,base,hair]=await Promise.all([pixels('public/media/yasuna-hands.png'),pixels('public'+body.src),pixels('public'+lock.src)]);
+ const scale=lock.textureResolution;
+ // Test the composite. A continuous alpha mask can still hide the original
+ // outline with brown fill, or leave a gap where the face was cleaned.
+ for(let y=241;y<=280;y++){
+  let edge=851;
+  while(edge<898 && original[(y*1407+edge)*4]>=100)edge++;
+  assert.ok(edge<898, `missing reference at row ${y}`);
+  let darkest=255;
+  for(let x=edge-2;x<=edge+4;x+=1/scale){
+   const i=((y-body.y)*body.width+Math.floor(x)-body.x)*4;
+   let red=base[i];
+   if(x>=lock.x && y>=lock.y && x<lock.x+lock.width && y<lock.y+lock.height){
+    const j=((y-lock.y)*scale*lock.width+x-lock.x)*scale*4;
+    const alpha=hair[j+3]/255;
+    red=red*(1-alpha)+hair[j]*alpha;
+   }
+   darkest=Math.min(darkest,red);
+  }
+  assert.ok(darkest<85,`missing outline at row ${y}, minimum red ${darkest}`);
+ }
+});
+
+test('Yasuna right fringe contains no second sliver of hair at the temple',async()=>{
+ const {parts}=JSON.parse(fs.readFileSync('public/media/characters-v2/rigs.json')).characters.yasuna;
+ const lock=parts.find(p=>p.id==='bang-right');
+ const {data,info}=await sharp('public'+lock.src).ensureAlpha().raw().toBuffer({resolveWithObject:true});
+ for(let y=0;y<info.height && lock.y+y/lock.textureResolution<269;y++){
+  let runs=0,inside=false;
+  for(let x=0;x<info.width;x++){
+   const opaque=data[(y*info.width+x)*4+3]>=64;
+   if(opaque && !inside)runs++;
+   inside=opaque;
+  }
+  assert.ok(runs<=1,`split root at row ${lock.y+y/lock.textureResolution}`);
+ }
+});
+
 test('eye-state outer skin matches the continuous face without a pale patch rim',async()=>{
  const rigs=JSON.parse(fs.readFileSync('public/media/characters-v2/rigs.json')).characters;
  const skin=(d,i)=>d[i+3]>250&&d[i]>220&&d[i+1]>150&&d[i+2]>110&&d[i]-d[i+1]>16&&d[i+1]-d[i+2]>10;
@@ -168,3 +262,51 @@ for(const [name,id,start,minEnd,tipX] of [['sonya','bang-left',342,374,505],['ya
   assert.ok(Math.abs(last.x-tipX)<=3,'tip has a sideways remnant');
  });
 }
+
+test('Yasuna side lock reveals continuous cheek skin when it swings away',async()=>{
+ const {parts}=JSON.parse(fs.readFileSync('public/media/characters-v2/rigs.json')).characters.yasuna;
+ const p=parts.find(p=>p.id==='body');
+ const body=await sharp('public'+p.src).ensureAlpha().raw().toBuffer();
+ // Sample both the exposed spur and the area just under the moving ink.
+ for(let y=400;y<=420;y++)for(let x=634;x<=653;x++){
+  const i=((y-p.y)*p.width+x-p.x)*4;
+  assert.ok(body[i]>220&&body[i+1]>170&&body[i+3]>245,`old hair at ${x},${y}`);
+ }
+});
+
+test('Yasuna short bang stays in place across the half and closed eye states',async()=>{
+ const {parts,eyes:[eye]}=JSON.parse(fs.readFileSync('public/media/characters-v2/rigs.json')).characters.yasuna;
+ const body=parts.find(p=>p.id==='body');
+ const read=p=>sharp('public'+p.src).ensureAlpha().raw().toBuffer();
+ const [base,half,closed]=await Promise.all([body,eye.states.half,eye.states.closed].map(read));
+ for(let y=269;y<=300;y++){
+  const edges=[half,closed].map(pixels=>{
+   const ink=[];
+   for(let x=669;x<692;x++){
+    const i=((y-eye.y)*eye.width+x-eye.x)*4,j=((y-body.y)*body.width+x-body.x)*4;
+    const a=pixels[i+3]/255;
+    if(pixels[i]*a+base[j]*(1-a)<150)ink.push(x);
+   }
+   if(y<=290)assert.ok(ink.length,`lost bang at row ${y}`);
+   if(ink.length)assert.equal(ink.length,ink.at(-1)-ink[0]+1,`split at row ${y}`);
+   return ink;
+  });
+  assert.deepEqual(edges[0],edges[1],`shifted bang at row ${y}`);
+ }
+});
+
+test('Yasuna middle bang has a smooth subpixel edge above the eye',async()=>{
+ const p=JSON.parse(fs.readFileSync('public/media/characters-v2/rigs.json')).characters.yasuna.parts.find(p=>p.id==='bang-center');
+ const {data,info}=await sharp('public'+p.src).ensureAlpha().raw().toBuffer({resolveWithObject:true});
+ const scale=p.textureResolution;
+ // Integrate partial opacity across the right edge to measure its position
+ // without rounding to a texel. A hard colour key gives half-pixel jumps.
+ let previous;
+ for(let y=210;y<=265;y+=1/scale){
+  const row=(y-p.y)*scale;
+  let coverage=0;
+  for(let x=(796-p.x)*scale;x<info.width;x++)coverage+=data[(row*info.width+x)*4+3]/(255*scale);
+  if(previous!==undefined)assert.ok(Math.abs(coverage-previous)<.28,`stair step at row ${y}`);
+  previous=coverage;
+ }
+});
