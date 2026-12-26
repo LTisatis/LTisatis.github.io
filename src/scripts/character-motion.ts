@@ -21,6 +21,15 @@ export function createCharacterMotion(roots: HTMLElement[], onSettled: () => voi
 	let hidden = false;
 	let wasHidden = false;
 	const request = new AbortController();
+	// Use the static portraits during startup. A load listener re-checks the
+	// current motion preferences before fetching the renderer and textures.
+	let pageLoaded = document.readyState === "complete";
+	if (!pageLoaded) {
+		window.addEventListener("load", () => {
+			pageLoaded = true;
+			apply();
+		}, { once: true, signal: request.signal });
+	}
 	const host = roots[0]?.parentElement;
 	let pointerX = 0;
 	let pointerY = 0;
@@ -139,7 +148,7 @@ export function createCharacterMotion(roots: HTMLElement[], onSettled: () => voi
 				engine.resume(wasHidden);
 				wasHidden = false;
 			} else engine.pause();
-		} else if (state === "running" && !loading) {
+		} else if (pageLoaded && state === "running" && !loading) {
 			loading = true;
 			const assets = prepareCharacterAssets(request.signal);
 			// Start model downloads alongside the code import. Handle early rejection

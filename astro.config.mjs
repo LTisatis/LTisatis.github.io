@@ -25,6 +25,7 @@ import { GithubCardComponent } from "./src/plugins/rehype-component-github-card.
 import { parseDirectiveNode } from "./src/plugins/remark-directive-rehype.js";
 import { remarkExcerpt } from "./src/plugins/remark-excerpt.js";
 import { remarkReadingTime } from "./src/plugins/remark-reading-time.mjs";
+import { rehypePublicImages } from "./src/plugins/rehype-public-images.mjs";
 import { pluginCustomCopyButton } from "./src/plugins/expressive-code/custom-copy-button.js";
 
 // https://astro.build/config
@@ -46,6 +47,8 @@ export default defineConfig({
 			smoothScrolling: true,
 			cache: true,
 			preload: true,
+			// Skip Swup's second GET of the initial document, keeping link preloads.
+			ignore: (url, { el, event }) => !el && !event && url === location.pathname + location.search,
 			accessibility: true,
 			updateHead: true,
 			updateBodyClass: false,
@@ -117,6 +120,7 @@ export default defineConfig({
 			parseDirectiveNode,
 		],
 		rehypePlugins: [
+			rehypePublicImages,
 			rehypeKatex,
 			rehypeSlug,
 			[

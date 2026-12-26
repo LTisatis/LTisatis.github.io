@@ -55,6 +55,10 @@ export const profileConfig: ProfileConfig = {
 			: []),
 	],
 };
+// The friend-link exchange still publishes the original avatar URL.
+export const profileAvatarSrc = profileConfig.avatar === "/media/avatar.png"
+	? "/thumbnails/avatar.webp"
+	: profileConfig.avatar;
 export const licenseConfig: LicenseConfig = {
 	enable: false,
 	name: "版权所有",

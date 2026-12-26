@@ -1,16 +1,37 @@
 import type { WalineInstance } from "@waline/client";
+import walineStyles from "@waline/client/waline.css?url";
 import { commentPath } from "../utils/community-utils";
 
 let instance: WalineInstance | null = null;
 let controller: AbortController | null = null;
+let observer: IntersectionObserver | null = null;
 let generation = 0;
 
 function dispose() {
 	generation++;
+	observer?.disconnect();
+	observer = null;
 	controller?.abort();
 	controller = null;
 	instance?.destroy();
 	instance = null;
+}
+
+// A normal CSS import is hoisted by Astro into every page's head. Keep this
+// link in the current section so Swup replaces the styles with the comments.
+function loadStyles(section: HTMLElement, signal: AbortSignal) {
+	return new Promise<void>((resolve, reject) => {
+		const link = document.createElement("link");
+		link.rel = "stylesheet";
+		link.href = walineStyles;
+		link.onload = () => resolve();
+		link.onerror = () => reject(new Error("Comment styles unavailable"));
+		signal.addEventListener("abort", () => {
+			link.remove();
+			reject(signal.reason);
+		}, { once: true });
+		section.append(link);
+	});
 }
 
 async function mountComments() {
@@ -39,7 +60,7 @@ async function mountComments() {
 		const [response, client] = await Promise.all([
 			fetch(endpoint, { signal: request.signal }),
 			import("@waline/client"),
-			import("@waline/client/waline.css"),
+			loadStyles(section, request.signal),
 		]);
 		if (!response.ok) throw new Error("Comment service unavailable");
 		const payload = await response.json();
@@ -57,12 +78,28 @@ async function mountComments() {
 		});
 		status.hidden = true;
 	} catch {
+		request.abort();
 		if (current !== generation || !section.isConnected) return;
 		status.textContent = "暂时无法连接评论区，请稍后重试。文章仍可正常阅读。";
 		retry.hidden = false;
 	} finally {
 		window.clearTimeout(timeout);
 	}
+}
+
+function observeComments() {
+	const section = document.querySelector<HTMLElement>("[data-comments]");
+	if (!section?.dataset.server) return;
+	if (location.hash === "#comments" || location.hash === "#comments-heading" ||
+		!("IntersectionObserver" in window)) {
+		void mountComments();
+		return;
+	}
+	observer = new IntersectionObserver((entries, source) => {
+		if (source !== observer || !section.isConnected) return;
+		if (entries.some(entry => entry.isIntersecting)) void mountComments();
+	}, { rootMargin: "400px 0px" });
+	observer.observe(section);
 }
 
 function setupPage() {
@@ -72,7 +109,7 @@ function setupPage() {
 		image.onerror = () => { image.hidden = true; };
 		if (image.complete && !image.naturalWidth) image.hidden = true;
 	}
-	void mountComments();
+	observeComments();
 }
 
 document.addEventListener("click", async (event) => {

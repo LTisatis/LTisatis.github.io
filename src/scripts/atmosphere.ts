@@ -40,6 +40,13 @@ function animate() {
 }
 function target(a: number, b: number) { tx = a; ty = b; characters.pointer(a,b); if (!frame) frame = requestAnimationFrame(animate); }
 function syncMotion() {
+  // Swup keeps the background when leaving an article. Restore its posters
+  // on navigation or resize, including when animation is disabled.
+  if (!reading()) {
+    for (const video of videos) {
+      if (video.dataset.poster && !video.poster) video.poster = video.dataset.poster;
+    }
+  }
   ambient.sync();
   characters.sync(paused || reading(), reduced.matches, document.hidden);
   const motionPaused = stopped() || document.hidden;

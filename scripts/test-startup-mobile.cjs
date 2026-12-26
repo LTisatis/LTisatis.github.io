@@ -39,6 +39,9 @@ const check = name => { report.checks.push(name); console.log('PASS',name); };
    assert.equal(box.overflow,false);assert.ok(box.title<200,JSON.stringify(box));assert.ok(box.body<740,JSON.stringify(box));
    assert.equal(box.sidebar,'none');assert.equal(box.characters,'hidden');
    assert.ok(!p.requests.some(u=>u.includes('/rigs.json')||u.includes('/character-renderer.')||/\/media\/(scene\/.*|banner)\.mp4/.test(u)));
+   const unused=p.requests.filter(u=>/\/thumbnails\/|\/media\/(characters-v2\/|scene\/|banner-poster|avatar)|\/pagefind\/|\/_astro\/(photoswipe\.esm|slim\.|waline\.)|\/api\/comment/.test(u));
+   assert.deepEqual(unused, [], 'hidden media and optional clients should stay unloaded');
+   assert.equal(p.requests.filter(u=>u===base+article).length,1,'avoid fetching the initial document twice');
    assert.equal(await p.locator('#music-player').isVisible(),false);
    assert.equal(await p.locator('#search-switch svg').count(),1);
    assert.equal(await p.locator('#scheme-switch svg').count(),3);
@@ -69,6 +72,8 @@ const check = name => { report.checks.push(name); console.log('PASS',name); };
   await p.addInitScript(()=>sessionStorage.setItem('blog-welcome-seen','1'));
   await p.goto(base+'/',{waitUntil:'load'});await layout(p);
   assert.ok(!p.requests.some(u=>u.includes('/rigs.json')));
+  assert.ok(!p.requests.some(u=>u.endsWith('-static.webp')));
+  assert.equal(await p.locator('.puppet-original').evaluateAll(images=>images.filter(img=>img.naturalWidth===320).length),2);
   await p.screenshot({path:`${out}/home-390.png`});
   await p.locator('#music-launcher').click();await p.locator('#mobile-motion-toggle').click();
   await ready(p);await p.locator('#music-close').click();
@@ -82,6 +87,58 @@ const check = name => { report.checks.push(name); console.log('PASS',name); };
   assert.equal(await p.locator('.character-webgl').count(),1);
   assert.ok(await p.locator('#sidebar').isVisible());
   check('mobile opt-in, article pause, Swup return resumes the same canvas');
+  await p.context().close();
+
+  p=await open({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  await p.goto(base+'/posts/ai-language-readability/');
+  await layout(p);
+  const last=p.locator('.markdown-content img').last();
+  assert.ok(await last.evaluate(img=>img.loading==='lazy' && img.width>0 && img.height>0 && !img.complete));
+  await last.scrollIntoViewIfNeeded();
+  await p.waitForFunction(()=>Array.from(document.querySelectorAll('.markdown-content img')).at(-1)?.complete);
+  assert.ok(await last.evaluate(img=>img.naturalWidth>0), 'final figure should load after scrolling');
+  assert.ok(!p.requests.some(u=>u.includes('photoswipe.esm')));
+  await last.click();
+  await p.waitForFunction(()=>window.pswp?.opener.isOpen);
+  await p.keyboard.press('Escape');
+  await p.locator('.pswp').waitFor({state:'detached'});
+  assert.ok(await last.evaluate(img=>img.getBoundingClientRect().top<innerHeight && img.getBoundingClientRect().bottom>0),
+   'closing a figure should preserve the reading position');
+  check('offscreen figures reserve space, download on scroll and open in PhotoSwipe');
+  await p.evaluate(()=>window.scrollTo(0,0));
+  await p.locator('#search-switch').click();
+  await p.locator('#mobile-search').fill('研究');
+  await p.locator('#search-panel a').first().waitFor();
+  assert.equal(p.requests.filter(u=>u.endsWith('/pagefind/pagefind.js')).length,1);
+  await p.keyboard.press('Escape');
+  check('first Chinese search loads Pagefind once');
+  await p.locator('#navbar a[href="/"]').first().click();
+  await p.waitForURL(base+'/');
+  await p.waitForFunction(()=>document.querySelector('#ambient-video')?.poster &&
+   [...document.querySelectorAll('.puppet-original,.profile-avatar img,.scene-tile img')].every(img=>img.naturalWidth>0));
+  check('direct article to home restores the posters and portraits');
+  await p.context().close();
+
+  p=await open({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  await p.goto(base+article);
+  await layout(p);
+  await p.locator('[data-comments]').scrollIntoViewIfNeeded();
+  // The default route aborts all external requests. Retry against an empty local fixture.
+  await p.locator('[data-comment-retry]').waitFor({state:'visible'});
+  await p.route('**/api/comment**',route=>route.fulfill({
+   headers:{'access-control-allow-origin':'*'},
+   json:{errno:0,data:{count:0,totalPages:0,pageSize:10,currentPage:1,data:[]}}
+  }));
+  await p.locator('[data-comment-retry]').click();
+  await p.locator('[data-comment-mount] textarea').first().waitFor({state:'visible'});
+  assert.equal(await p.locator('[data-comments] link[rel=stylesheet]').count(),1);
+  check('scrolling activates comments, failed connections allow a styled retry');
+  await p.emulateMedia({reducedMotion:'reduce'});
+  await p.setViewportSize({width:1280,height:720});
+  await p.waitForFunction(()=>document.querySelector('#ambient-video')?.poster &&
+   [...document.querySelectorAll('.puppet-original')].every(img=>img.naturalWidth===1407));
+  assert.ok(!p.requests.some(u=>u.includes('/rigs.json')));
+  check('resizing an article restores desktop images with reduced motion');
   await p.context().close();
 
   p=await open();

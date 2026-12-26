@@ -2,7 +2,7 @@
 import MainGridLayout from "../layouts/MainGridLayout.astro";
 import Comments from "../components/Comments.astro";
 import { friends } from "../data/friends";
-import { profileConfig, siteConfig } from "../config";
+import { profileAvatarSrc, profileConfig, siteConfig } from "../config";
 
 const siteURL = new URL("/", Astro.site).href;
 const avatarURL = new URL(profileConfig.avatar || "/favicon.svg", Astro.site).href;
@@ -23,7 +23,7 @@ const exchange = `名称：${siteConfig.title}\n网址：${siteURL}\n简介：${
   <section class="card-base community-card" aria-labelledby="exchange-heading">
     <p class="community-eyebrow">交换一张小名片</p>
     <h2 id="exchange-heading">本站信息</h2>
-    <div class="exchange-profile"><img src={avatarURL} alt="LTisatis 的头像" width="64" height="64" /><div><strong>{siteConfig.title}</strong><p class="community-muted">{profileConfig.bio}</p></div></div>
+    <div class="exchange-profile"><img src={profileAvatarSrc || avatarURL} alt="LTisatis 的头像" width="64" height="64" loading="lazy" decoding="async" /><div><strong>{siteConfig.title}</strong><p class="community-muted">{profileConfig.bio}</p></div></div>
     <dl class="exchange-details"><dt>网址</dt><dd><a href={siteURL}>{siteURL}</a></dd><dt>头像</dt><dd><a href={avatarURL} target="_blank" rel="noopener noreferrer" data-no-swup>{avatarURL}</a></dd></dl>
     <pre class="exchange-copy" data-exchange-text>{exchange}</pre>
     <button class="community-button" type="button" data-copy-exchange>复制本站信息</button>

@@ -7,5 +7,8 @@ const head = character === 'yasuna'
  : '--head-top:.066;--head-span:.445;--head-center:.456';
 ---
 <div class:list={['corner-character','character-puppet-v2',character]} data-character={character} data-puppet-state="static" style={head}>
- <img class="puppet-original" src={`/media/characters-v2/${character}-static.webp`} width="1407" height="1118" alt="" draggable="false" decoding="async" />
+ <picture>
+  <source media="(max-width: 1023px)" srcset={`/thumbnails/${character}.webp`} />
+  <img class="puppet-original" src={`/media/characters-v2/${character}-static.webp`} width="1407" height="1118" alt="" draggable="false" decoding="async" loading={Astro.url.pathname.startsWith("/posts/") ? "lazy" : "eager"} />
+ </picture>
 </div>

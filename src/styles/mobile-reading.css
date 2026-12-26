@@ -15,7 +15,10 @@
   /* :has follows the actual Swup content, including back/forward navigation. */
   body:has(#post-container) #page-shell { top: 88px !important; }
   body:has(#post-container) #sidebar { display: none; }
-  body:has(#post-container) :is(.character-stage,#banner-wrapper) { visibility: hidden; }
+  /* The decorations precede main in the HTML. Keep lazy images out of layout
+     until the parser reaches the content and we know this isn't an article. */
+  body:not(:has(#content-wrapper > *)) :is(.character-stage,#banner-wrapper,#sidebar),
+  body:has(#post-container) :is(.character-stage,#banner-wrapper) { display: none; visibility: hidden; }
   body:has(#post-container) #post-container { background: var(--card-bg); padding: 1.25rem; }
   #post-container h1 { font-size: clamp(1.5rem, 5.5vw, 1.9rem); line-height: 1.4; margin-bottom: .75rem; }
   .post-summary { font-size: .9375rem; line-height: 1.75; margin-bottom: .75rem; }
